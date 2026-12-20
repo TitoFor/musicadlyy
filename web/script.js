@@ -12,6 +12,8 @@ const guessInput = document.getElementById('guess');
 const guessButton = guessForm.querySelector('button[type="submit"]');
 const suggestionsBox = document.getElementById('track-suggestions');
 
+const SAVED_GAME_KEY = 'musicadly.savedGameId';
+
 let gameId = null;
 let availableTracks = [];
 let currentSuggestions = [];
@@ -124,6 +126,7 @@ function unlockArtistInput() {
 
 function resetGameState() {
     gameId = null;
+    localStorage.removeItem(SAVED_GAME_KEY);
     availableTracks = [];
     boardBody.innerHTML = '';
     trackList.innerHTML = '';
@@ -136,9 +139,54 @@ function resetGameState() {
     guessButton.disabled = false;
 }
 
+function applyGameState(data, {restored = false} = {}) {
+    gameId = data.gameId;
+    localStorage.setItem(SAVED_GAME_KEY, gameId);
+    renderBoard(data.board);
+    populateTracks(data.possibleTracks);
+    showMessage(statusBox, '', 'info');
+    showMessage(feedbackBox, data.over ? `${data.message || ''} ${data.feedback || ''}`.trim() : (restored ? 'Partida recuperada. Podés continuar donde la dejaste.' : ''), data.over && !data.win ? 'error' : 'info');
+    gameArea.classList.remove('hidden');
+    lockArtistInput(data.artistName);
+    guessForm.reset();
+    guessInput.disabled = Boolean(data.over);
+    guessButton.disabled = Boolean(data.over);
+    if (!data.over && !restored) guessInput.focus();
+    if (data.over) restartButton.focus();
+}
+
+async function restoreSavedGame() {
+    const savedGameId = localStorage.getItem(SAVED_GAME_KEY);
+    if (!savedGameId) return;
+
+    showMessage(statusBox, 'Recuperando tu partida...', 'info');
+    try {
+        const response = await fetch(`/api/game/${encodeURIComponent(savedGameId)}`, {
+            method: 'GET',
+            headers: {'Accept': 'application/json'}
+        });
+        const data = await response.json();
+
+        if (!response.ok) {
+            if (response.status === 404) {
+                localStorage.removeItem(SAVED_GAME_KEY);
+                showMessage(statusBox, 'La partida guardada ya no está disponible. Podés iniciar una nueva.', 'error');
+                return;
+            }
+            throw new Error(data.error || 'No se pudo recuperar la partida.');
+        }
+
+        applyGameState(data, {restored: true});
+    } catch (error) {
+        console.error(error);
+        showMessage(statusBox, `${error.message} Tu partida guardada se conservará para volver a intentar.`, 'error');
+    }
+}
+
 artistForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     showMessage(statusBox, 'Iniciando juego...', 'info');
+    startButton.disabled = true;
     const artist = artistInput.value.trim();
 
     try {
@@ -149,24 +197,14 @@ artistForm.addEventListener('submit', async (event) => {
         });
 
         const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'No se pudo iniciar el juego');
 
-        if (!response.ok) {
-            throw new Error(data.error || 'No se pudo iniciar el juego');
-        }
-
-        gameId = data.gameId;
-        renderBoard(data.board);
-        populateTracks(data.possibleTracks);
-        showMessage(statusBox, '', 'info');
+        applyGameState(data);
         showMessage(feedbackBox, '', 'info');
-        gameArea.classList.remove('hidden');
-        lockArtistInput(data.artistName);
-        guessInput.disabled = false;
-        guessButton.disabled = false;
-        guessInput.focus();
     } catch (error) {
         console.error(error);
         showMessage(statusBox, error.message, 'error');
+        startButton.disabled = false;
     }
 });
 
@@ -183,37 +221,31 @@ guessForm.addEventListener('submit', async (event) => {
         return;
     }
 
+    guessButton.disabled = true;
     try {
-        const response = await fetch(`/api/game/${gameId}/guess`, {
+        const response = await fetch(`/api/game/${encodeURIComponent(gameId)}/guess`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({guess})
         });
 
         const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.error || 'No se pudo procesar el intento');
-        }
+        if (!response.ok) throw new Error(data.error || 'No se pudo procesar el intento');
 
         renderBoard(data.board);
         const feedbackType = data.win ? 'info' : (data.over ? 'error' : 'info');
         showMessage(feedbackBox, `${data.message} ${data.feedback}`.trim(), feedbackType);
         guessForm.reset();
         renderSuggestions('');
-        if (data.over) {
-            guessInput.disabled = true;
-            guessButton.disabled = true;
-        } else {
-            guessInput.focus();
-        }
-
-        if (data.over) {
-            gameId = null;
-            restartButton.focus();
-        }
+        guessInput.disabled = Boolean(data.over);
+        guessButton.disabled = Boolean(data.over);
+        if (!data.over) guessInput.focus();
+        else restartButton.focus();
+        // Keep the game ID even after the game ends so a page reload restores
+        // the final board and result. The Restart button clears it.
     } catch (error) {
         showMessage(feedbackBox, error.message, 'error');
+        guessButton.disabled = false;
     }
 });
 
@@ -236,9 +268,7 @@ guessInput.addEventListener('blur', () => {
 });
 
 guessInput.addEventListener('keydown', (event) => {
-    if (suggestionsBox.classList.contains('hidden') || !currentSuggestions.length) {
-        return;
-    }
+    if (suggestionsBox.classList.contains('hidden') || !currentSuggestions.length) return;
 
     if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -246,12 +276,8 @@ guessInput.addEventListener('keydown', (event) => {
         setActiveSuggestion(nextIndex);
     } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        if (activeSuggestionIndex === -1) {
-            setActiveSuggestion(currentSuggestions.length - 1);
-        } else {
-            const prevIndex = activeSuggestionIndex > 0 ? activeSuggestionIndex - 1 : currentSuggestions.length - 1;
-            setActiveSuggestion(prevIndex);
-        }
+        if (activeSuggestionIndex === -1) setActiveSuggestion(currentSuggestions.length - 1);
+        else setActiveSuggestion(activeSuggestionIndex > 0 ? activeSuggestionIndex - 1 : currentSuggestions.length - 1);
     } else if (event.key === 'Enter') {
         if (activeSuggestionIndex >= 0) {
             event.preventDefault();
@@ -266,3 +292,6 @@ guessInput.addEventListener('keydown', (event) => {
         activeSuggestionIndex = -1;
     }
 });
+
+// Restore an in-progress or completed game after a reload.
+void restoreSavedGame();

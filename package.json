@@ -1,0 +1,20 @@
+{
+  "name": "musicadly-netlify",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Musicadly migrated to Netlify Functions and Netlify Blobs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "dev": "netlify dev"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.13"
+  },
+  "devDependencies": {
+    "netlify-cli": "^27.31.0"
+  }
+}

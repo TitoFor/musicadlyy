@@ -1,0 +1,27 @@
+[build]
+  publish = "web"
+  functions = "netlify/functions"
+  command = "npm test"
+
+[functions]
+  node_bundler = "esbuild"
+
+# Keep the existing public API paths so the frontend can continue using
+# /api/game and /api/game/:gameId/guess.
+[[redirects]]
+  from = "/api/game"
+  to = "/.netlify/functions/game"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/game/:gameId/guess"
+  to = "/.netlify/functions/guess?gameId=:gameId"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/game/:gameId"
+  to = "/.netlify/functions/resume?gameId=:gameId"
+  status = 200
+  force = true
